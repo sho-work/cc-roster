@@ -1,53 +1,59 @@
 # cc-roster
 
-手元の Claude Code のセッションを、プロジェクト（作業フォルダ）ごとにまとめて一覧する CLI。
+A CLI that lists your local Claude Code sessions, grouped by project (working directory).
 
 ```
-~/Work/blog  (作業中 1・待ち 1)
-  ● 作業中  11/20 22:19  1a2b3c4d  記事の下書きを直す
-  ○ 待ち    11/20 21:05  5e6f7a8b  画像の圧縮を自動にする
+~/Work/blog  (1 busy, 1 idle)
+  ● busy     11/20 22:19  1a2b3c4d  Revise the draft post
+  ○ idle     11/20 21:05  5e6f7a8b  Automate image compression
 
-~/Work/shop-api  (待ち 1)
-  ○ 待ち    11/18 23:50  9c0d1e2f  [fix-login-a1b2c3] ログインの不具合を直す
+~/Work/shop-api  (1 idle)
+  ○ idle     11/18 23:50  9c0d1e2f  [fix-login-a1b2c3] Fix the login bug
 ```
 
-列は状態・最後に動いた時刻・セッション ID（先頭 8 文字）・題名の順。題名がないときは最初の依頼を出す。Claude Code が作った worktree（`<リポジトリ>/.claude/worktrees/<名前>`）のセッションは元のリポジトリの下にまとめ、題名の前に `[worktree の名前]` を付ける。
+The columns are status, last activity, session ID (first 8 characters) and title. If a session has no title, its first prompt is shown instead. Sessions in worktrees created by Claude Code (`<repository>/.claude/worktrees/<name>`) are grouped under the original repository, with `[worktree name]` before the title.
 
-## 作り方
+## Install
+
+```bash
+go install github.com/sho-work/cc-roster@latest
+```
+
+Or build it from a clone:
 
 ```bash
 go build -o cc-roster .
 ```
 
-## 使い方
+## Usage
 
 ```bash
-cc-roster              # いま動いているセッション
-cc-roster --all        # 終わったセッションも
-cc-roster --since 7d   # 7 日以内に動いたセッション（終わったものも）
-cc-roster --json       # JSON で出す
+cc-roster              # running sessions
+cc-roster --all        # include ended sessions
+cc-roster --since 7d   # running sessions, plus ended ones active in the last 7 days
+cc-roster --json       # output JSON
 ```
 
-`--since` には `7d`、`2w`、`36h`、`90m` のような長さか、`2026-11-15` のような日付を渡す。
+`--since` takes a duration such as `7d`, `2w`, `36h` or `90m`, or a date such as `2026-11-15`.
 
-## 状態の決め方
+To read from somewhere other than `~/.claude`, pass `--claude-dir` or set the `CLAUDE_CONFIG_DIR` environment variable.
 
-Claude Code は次の 2 か所にセッションの情報を残す（v2.1.317 で確かめた）。
+## How status is determined
 
-| 場所 | 中身 |
+Claude Code keeps session information in two places (checked with v2.1.317). This is not a documented format, so it may change in future versions.
+
+| Location | Contents |
 | --- | --- |
-| `~/.claude/sessions/<pid>.json` | 動いているプロセスごとのファイル。セッション ID、作業フォルダ、題名、状態（`busy` / `idle`）がある |
-| `~/.claude/projects/<作業フォルダの / と . を - にした名前>/<セッション ID>.jsonl` | 会話の書き起こし。題名（`custom-title`、`ai-title`）と、行ごとの時刻がある |
+| `~/.claude/sessions/<pid>.json` | One file per running process, with the session ID, working directory, title and status (`busy` / `idle`) |
+| `~/.claude/projects/<encoded path>/<session ID>.jsonl` | The conversation transcript, with titles (`custom-title`, `ai-title`) and timestamps. The encoded path is the working directory with `/` and `.` replaced by `-` |
 
-| 表示 | 決め方 |
+| Status | Condition |
 | --- | --- |
-| ● 作業中 | `<pid>.json` のプロセスが生きていて、状態が `busy` |
-| ○ 待ち | プロセスが生きていて、状態が `idle` |
-| ○ 動作中 | プロセスは生きているが、状態が書かれていない |
-| · 終了 | プロセスが終わっているか、書き起こしだけが残っている |
+| ● busy | The process in `<pid>.json` is alive and its status is `busy` |
+| ○ idle | The process is alive and its status is `idle` |
+| ○ running | The process is alive but no known status is recorded |
+| · ended | The process has exited, or only the transcript remains |
 
-- プロセスが生きているかは `ps` で調べる。PID が別のプロセスに使い回されたときに取り違えないよう、`ps` の起動時刻と `<pid>.json` の `startedAt` が近いかも見る。
-- 「最後に動いた時刻」は書き起こしの最後の会話の時刻と、`<pid>.json` の状態が変わった時刻の、新しいほう。書き起こしのファイルは、会話がなくても題名などの書き直しで更新時刻が新しくなるので、その時刻は使わない。
-- 書き起こしは 100MB 近くになることがあるので、頭の 2MB と末尾の 1MB だけを読む。
-
-`~/.claude` 以外を読むときは、`--claude-dir` か環境変数 `CLAUDE_CONFIG_DIR` で場所を渡す。
+- `ps` is used to check whether a process is alive. The start time from `ps` is also compared with `startedAt` in `<pid>.json`, so that a PID reused by another process is not mistaken for a live session.
+- Last activity is the later of the last message in the transcript and the last update recorded in `<pid>.json`. The transcript's modification time is normally not used, because Claude Code can rewrite metadata such as titles without any new messages.
+- Transcripts can approach 100MB, so only the first 2MB and the last 1MB are read.

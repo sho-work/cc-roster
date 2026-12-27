@@ -41,37 +41,37 @@ func userLine(cwd, ts string, content any) map[string]any {
 	}
 }
 
-// テストのプロセス自身を「動いている Claude Code」に見立てた ~/.claude を作る。
+// setupClaudeDir creates a ~/.claude in which the test process itself stands in for a running Claude Code.
 func setupClaudeDir(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 
 	starts, err := processStartTimes([]int{os.Getpid()})
 	if err != nil {
-		t.Skipf("ps が使えない: %v", err)
+		t.Skipf("ps is unavailable: %v", err)
 	}
 	start, ok := starts[os.Getpid()]
 	if !ok {
-		t.Skip("テストのプロセスの起動時刻が引けない")
+		t.Skip("cannot look up the start time of the test process")
 	}
 
 	writeFile(t, filepath.Join(dir, "sessions", fmt.Sprintf("%d.json", os.Getpid())), fmt.Sprintf(
-		`{"pid":%d,"sessionId":"live-1","cwd":"/work/app","startedAt":%d,"name":"動いている題名","status":"busy","statusUpdatedAt":%d}`,
+		`{"pid":%d,"sessionId":"live-1","cwd":"/work/app","startedAt":%d,"name":"live title","status":"busy","statusUpdatedAt":%d}`,
 		os.Getpid(), start.UnixMilli(), start.UnixMilli()))
-	// PID は生きていても、起動時刻が違う（PID が使い回された）もの。
+	// The PID is alive but the start time differs (the PID was reused).
 	writeFile(t, filepath.Join(dir, "sessions", "1.json"),
 		`{"pid":1,"sessionId":"stale-1","cwd":"/work/app","startedAt":1000,"status":"idle"}`)
 
 	proj := filepath.Join(dir, "projects", "-work-app")
 	writeFile(t, filepath.Join(proj, "live-1.jsonl"), jsonl(t,
-		userLine("/work/app", start.Add(time.Hour).UTC().Format(time.RFC3339), "最初の依頼"),
+		userLine("/work/app", start.Add(time.Hour).UTC().Format(time.RFC3339), "first prompt"),
 	))
 	writeFile(t, filepath.Join(proj, "ended-1.jsonl"), jsonl(t,
 		map[string]any{"type": "queue-operation", "timestamp": "2026-11-18T09:00:00Z"},
-		userLine("/work/app", "2026-11-18T09:00:01Z", "<system-reminder>x</system-reminder>\n\n  一行目\n二行目"),
+		userLine("/work/app", "2026-11-18T09:00:01Z", "<system-reminder>x</system-reminder>\n\n  line one\nline two"),
 		map[string]any{"type": "assistant", "cwd": "/work/app", "timestamp": "2026-11-18T09:05:00Z"},
-		map[string]any{"type": "ai-title", "aiTitle": "自動の題名"},
-		map[string]any{"type": "custom-title", "customTitle": "付けた題名"},
+		map[string]any{"type": "ai-title", "aiTitle": "auto title"},
+		map[string]any{"type": "custom-title", "customTitle": "custom title"},
 	))
 	writeFile(t, filepath.Join(dir, "projects", "-work-app--claude-worktrees-wt-1", "ended-2.jsonl"), jsonl(t,
 		userLine("/work/app/.claude/worktrees/wt-1", "2026-10-01T00:00:00Z",
@@ -81,7 +81,7 @@ func setupClaudeDir(t *testing.T) string {
 	return dir
 }
 
-// 動いているセッションの書き起こしの最後の時刻。状態の更新より新しくしてある。
+// liveTranscriptTime is the time of the last message in the live session's transcript, set later than its status update.
 var liveTranscriptTime time.Time
 
 func TestLoadLiveOnly(t *testing.T) {
@@ -91,14 +91,14 @@ func TestLoadLiveOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(list) != 1 {
-		t.Fatalf("動いているセッションは 1 件のはず: %+v", list)
+		t.Fatalf("want 1 live session: %+v", list)
 	}
 	s := list[0]
 	if s.ID != "live-1" || s.Status != StatusBusy || !s.Alive || s.PID != os.Getpid() {
-		t.Errorf("動いているセッションが違う: %+v", s)
+		t.Errorf("unexpected live session: %+v", s)
 	}
-	if s.Title != "動いている題名" || s.FirstPrompt != "最初の依頼" {
-		t.Errorf("題名か最初の依頼が違う: %+v", s)
+	if s.Title != "live title" || s.FirstPrompt != "first prompt" {
+		t.Errorf("unexpected title or first prompt: %+v", s)
 	}
 	if !s.LastActive.Equal(liveTranscriptTime) {
 		t.Errorf("LastActive = %v, want %v", s.LastActive, liveTranscriptTime)
@@ -116,33 +116,33 @@ func TestLoadAll(t *testing.T) {
 		byID[s.ID] = s
 	}
 	if len(byID) != 4 {
-		t.Fatalf("4 件のはず: %+v", list)
+		t.Fatalf("want 4 sessions: %+v", list)
 	}
 
 	if s := byID["stale-1"]; s.Alive || s.Status != StatusEnded {
-		t.Errorf("PID が使い回されたものは終了のはず: %+v", s)
+		t.Errorf("a session with a reused PID should be ended: %+v", s)
 	}
 
 	e := byID["ended-1"]
-	if e.Status != StatusEnded || e.Title != "付けた題名" || e.FirstPrompt != "一行目" {
-		t.Errorf("ended-1 が違う: %+v", e)
+	if e.Status != StatusEnded || e.Title != "custom title" || e.FirstPrompt != "line one" {
+		t.Errorf("unexpected ended-1: %+v", e)
 	}
 	want, _ := time.Parse(time.RFC3339, "2026-11-18T09:05:00Z")
 	if !e.LastActive.Equal(want) {
-		t.Errorf("ended-1 の LastActive = %v, want %v", e.LastActive, want)
+		t.Errorf("ended-1 LastActive = %v, want %v", e.LastActive, want)
 	}
 
 	w := byID["ended-2"]
 	if w.Project != "/work/app" || w.Worktree != "wt-1" || w.FirstPrompt != "/review 42" {
-		t.Errorf("worktree のセッションが違う: %+v", w)
+		t.Errorf("unexpected worktree session: %+v", w)
 	}
 
 	projects := GroupByProject(list)
 	if len(projects) != 1 || projects[0].Path != "/work/app" || len(projects[0].Sessions) != 4 {
-		t.Fatalf("1 つのプロジェクトにまとまるはず: %+v", projects)
+		t.Fatalf("want a single project: %+v", projects)
 	}
 	if first := projects[0].Sessions[0]; first.ID != "live-1" {
-		t.Errorf("動いているものが先頭のはず: %s", first.ID)
+		t.Errorf("the live session should come first, got %s", first.ID)
 	}
 }
 
@@ -155,7 +155,7 @@ func TestLoadSince(t *testing.T) {
 	}
 	for _, s := range list {
 		if s.ID == "ended-2" || s.ID == "stale-1" {
-			t.Errorf("%s は since より古いので出ないはず", s.ID)
+			t.Errorf("%s is older than since and should be excluded", s.ID)
 		}
 	}
 }
@@ -166,11 +166,11 @@ func TestPromptText(t *testing.T) {
 		content any
 		want    string
 	}{
-		{"文字列", "  \nこんにちは\n続き", "こんにちは"},
-		{"ツールの結果", []map[string]any{{"type": "tool_result", "content": "x"}}, ""},
-		{"ローカルコマンド", "<local-command-stdout>ok</local-command-stdout>", ""},
-		{"予定したタスク", "<scheduled-task name=\"daily\" file=\"x\">\n本文", "scheduled-task: daily"},
-		{"別のセッションから", "Background (from the session that started this one):\n背景\n\nTask:\nやること\n続き", "やること"},
+		{"string", "  \nhello\nmore", "hello"},
+		{"tool result", []map[string]any{{"type": "tool_result", "content": "x"}}, ""},
+		{"local command", "<local-command-stdout>ok</local-command-stdout>", ""},
+		{"scheduled task", "<scheduled-task name=\"daily\" file=\"x\">\nbody", "scheduled-task: daily"},
+		{"from another session", "Background (from the session that started this one):\nbackground\n\nTask:\ndo this\nmore", "do this"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -185,14 +185,14 @@ func TestPromptText(t *testing.T) {
 func TestReadTranscriptLargeFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "big.jsonl")
 	var b strings.Builder
-	b.WriteString(jsonl(t, userLine("/work/big", "2026-11-01T00:00:00Z", "最初")))
+	b.WriteString(jsonl(t, userLine("/work/big", "2026-11-01T00:00:00Z", "first")))
 	filler := jsonl(t, map[string]any{"type": "api-request-blob", "message": strings.Repeat("x", 1000)})
 	for b.Len() < headBytes+tailBytes+500_000 {
 		b.WriteString(filler)
 	}
 	b.WriteString(jsonl(t,
 		map[string]any{"type": "assistant", "cwd": "/work/big", "timestamp": "2026-11-02T00:00:00Z"},
-		map[string]any{"type": "custom-title", "customTitle": "大きい"},
+		map[string]any{"type": "custom-title", "customTitle": "big title"},
 	))
 	writeFile(t, path, b.String())
 
@@ -201,7 +201,7 @@ func TestReadTranscriptLargeFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	want, _ := time.Parse(time.RFC3339, "2026-11-02T00:00:00Z")
-	if info.FirstPrompt != "最初" || info.CustomTitle != "大きい" || !info.LastTimestamp.Equal(want) || info.CWD != "/work/big" {
-		t.Errorf("大きいファイルの読み取りが違う: %+v", info)
+	if info.FirstPrompt != "first" || info.CustomTitle != "big title" || !info.LastTimestamp.Equal(want) || info.CWD != "/work/big" {
+		t.Errorf("unexpected result for a large file: %+v", info)
 	}
 }

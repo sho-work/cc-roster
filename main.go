@@ -1,4 +1,4 @@
-// cc-roster は、手元の Claude Code のセッションを、プロジェクト（作業フォルダ）ごとにまとめて一覧する。
+// cc-roster lists local Claude Code sessions, grouped by project (working directory).
 package main
 
 import (
@@ -16,18 +16,18 @@ import (
 	"github.com/sho-work/cc-roster/internal/sessions"
 )
 
-const usage = `使い方: cc-roster [list] [オプション]
+const usage = `Usage: cc-roster [list] [options]
 
-Claude Code のセッションを、プロジェクト（作業フォルダ）ごとにまとめて一覧します。
-既定では、いま動いているセッションだけを出します。
+Lists Claude Code sessions, grouped by project (working directory).
+By default, only running sessions are shown.
 
-オプション:
-  -a, --all           終わったセッションも出す（書き起こしだけが残っているもの）
-      --since 期間     この期間に動いたセッションだけを出す（7d、36h、90m、2w、2026-11-15）。--all も付く
-      --json          JSON で出す
-      --claude-dir 場所 Claude Code の設定の場所（既定: $CLAUDE_CONFIG_DIR か ~/.claude）
-      --no-color      色を付けない
-  -h, --help          この説明を出す
+Options:
+  -a, --all               include ended sessions (those with only a transcript left)
+      --since <when>      include ended sessions active since then (7d, 36h, 90m, 2w, 2026-11-15)
+      --json              output JSON
+      --claude-dir <dir>  Claude Code config directory (default: $CLAUDE_CONFIG_DIR or ~/.claude)
+      --no-color          disable colors
+  -h, --help              show this help
 `
 
 func main() {
@@ -66,7 +66,7 @@ func run(args []string, stdout io.Writer, now time.Time) error {
 	}
 	if fs.NArg() > 0 {
 		fs.Usage()
-		return fmt.Errorf("知らないコマンドです: %s", fs.Arg(0))
+		return fmt.Errorf("unknown command: %s", fs.Arg(0))
 	}
 
 	opts := sessions.Options{ClaudeDir: claudeDir, IncludeEnded: all}
@@ -100,7 +100,7 @@ func run(args []string, stdout io.Writer, now time.Time) error {
 	return nil
 }
 
-// parseSince は「7d」「36h」「2w」などの長さか、「2026-11-15」の日付を、その時刻に直す。
+// parseSince converts a duration such as "7d", "36h" or "2w", or a date such as "2026-11-15", to a point in time.
 func parseSince(s string, now time.Time) (time.Time, error) {
 	if t, err := time.ParseInLocation("2006-01-02", s, time.Local); err == nil {
 		return t, nil
@@ -118,7 +118,7 @@ func parseSince(s string, now time.Time) (time.Time, error) {
 	if d, err := time.ParseDuration(s); err == nil && d >= 0 {
 		return now.Add(-d), nil
 	}
-	return time.Time{}, fmt.Errorf("--since の値が読めません: %q（例: 7d、36h、2026-11-15）", s)
+	return time.Time{}, fmt.Errorf("invalid --since value: %q (examples: 7d, 36h, 2026-11-15)", s)
 }
 
 func useColor(w io.Writer) bool {
@@ -155,20 +155,20 @@ func (p printer) paint(code, s string) string {
 	return code + s + ansiReset
 }
 
-// 状態の印と言葉。言葉は表示幅 6 にそろえてある。
+// Mark and label for each status. Labels are padded to a display width of 7.
 var statusView = map[sessions.Status]struct{ mark, label, color string }{
-	sessions.StatusBusy:    {"●", "作業中", ansiGreen},
-	sessions.StatusIdle:    {"○", "待ち  ", ansiYellow},
-	sessions.StatusRunning: {"○", "動作中", ansiYellow},
-	sessions.StatusEnded:   {"·", "終了  ", ansiDim},
+	sessions.StatusBusy:    {"●", "busy   ", ansiGreen},
+	sessions.StatusIdle:    {"○", "idle   ", ansiYellow},
+	sessions.StatusRunning: {"○", "running", ansiYellow},
+	sessions.StatusEnded:   {"·", "ended  ", ansiDim},
 }
 
 func (p printer) print(projects []sessions.Project, includeEnded bool) {
 	if len(projects) == 0 {
 		if includeEnded {
-			fmt.Fprintln(p.w, "セッションはありません。")
+			fmt.Fprintln(p.w, "No sessions.")
 		} else {
-			fmt.Fprintln(p.w, "動いているセッションはありません（--all で終わったものも出せます）。")
+			fmt.Fprintln(p.w, "No running sessions (use --all to include ended ones).")
 		}
 		return
 	}
@@ -183,7 +183,7 @@ func (p printer) print(projects []sessions.Project, includeEnded bool) {
 			v := statusView[s.Status]
 			label := truncate(s.Label(), 60)
 			if label == "" {
-				label = p.paint(ansiDim, "（題名なし）")
+				label = p.paint(ansiDim, "(untitled)")
 			}
 			if s.Worktree != "" {
 				label = p.paint(ansiCyan, "["+s.Worktree+"]") + " " + label
@@ -205,19 +205,19 @@ func counts(proj sessions.Project) string {
 		st   sessions.Status
 		name string
 	}{
-		{sessions.StatusBusy, "作業中"},
-		{sessions.StatusIdle, "待ち"},
-		{sessions.StatusRunning, "動作中"},
-		{sessions.StatusEnded, "終了"},
+		{sessions.StatusBusy, "busy"},
+		{sessions.StatusIdle, "idle"},
+		{sessions.StatusRunning, "running"},
+		{sessions.StatusEnded, "ended"},
 	} {
 		if n := proj.Count(c.st); n > 0 {
-			parts = append(parts, fmt.Sprintf("%s %d", c.name, n))
+			parts = append(parts, fmt.Sprintf("%d %s", n, c.name))
 		}
 	}
-	return "(" + strings.Join(parts, "・") + ")"
+	return "(" + strings.Join(parts, ", ") + ")"
 }
 
-// formatTime は、今年なら「11/20 22:12」、それより前なら「2025/11/20」の形にする（幅 11）。
+// formatTime renders times in the current year as "11/20 22:12" and others as "2025/11/20" (width 11).
 func (p printer) formatTime(t time.Time) string {
 	if t.IsZero() {
 		return fmt.Sprintf("%-11s", "-")

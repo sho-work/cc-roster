@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	// 書き起こしは 100MB 近くになることがあるので、頭と末尾だけを読む。
+	// Transcripts can approach 100MB, so only the head and tail are read.
 	headBytes = 2 << 20
 	tailBytes = 1 << 20
 )
@@ -37,8 +37,8 @@ type transcriptLine struct {
 	Message     json.RawMessage `json:"message"`
 }
 
-// readTranscript は ~/.claude/projects/<name>/<sessionId>.jsonl から、
-// 作業フォルダ・題名・最初の依頼・最後の会話の時刻を読み取る。
+// readTranscript reads the working directory, titles, first prompt and time of the
+// last message from ~/.claude/projects/<name>/<sessionId>.jsonl.
 func readTranscript(path string) (transcriptInfo, error) {
 	info := transcriptInfo{Path: path}
 	f, err := os.Open(path)
@@ -58,7 +58,7 @@ func readTranscript(path string) (transcriptInfo, error) {
 	if _, err := io.ReadFull(f, head); err != nil {
 		return info, err
 	}
-	// 途中で切れた最後の行は読まない（ファイル全体を読んだときを除く）。
+	// Skip the last line, which may be cut off, unless the whole file was read.
 	info.scan(head, false, int64(len(head)) < size)
 
 	if size > headBytes {
@@ -129,8 +129,8 @@ var (
 	scheduledTaskRe = regexp.MustCompile(`^\s*<scheduled-task name="([^"]*)"`)
 )
 
-// promptText は user の行の message から、ユーザーが書いた文を取り出す。
-// ツールの結果や、Claude Code が差し込んだだけの行なら空を返す。
+// promptText extracts the text the user wrote from the message of a user line.
+// It returns an empty string for tool results and lines Claude Code inserted itself.
 func promptText(raw json.RawMessage) string {
 	var m struct {
 		Content json.RawMessage `json:"content"`
@@ -167,11 +167,11 @@ func promptText(raw json.RawMessage) string {
 	if strings.HasPrefix(strings.TrimSpace(text), "<local-command") {
 		return ""
 	}
-	// 予定したタスクの実行は、タスクの名前を出す。
+	// For a scheduled task run, show the task name.
 	if m := scheduledTaskRe.FindStringSubmatch(text); m != nil {
 		return "scheduled-task: " + m[1]
 	}
-	// 別のセッションから始めたセッションは、背景の説明のあとに "Task:" で依頼が続く。
+	// In a session started from another session, the request follows "Task:" after some background.
 	if strings.Contains(oneLine(text), "(from the session that started this one)") {
 		if _, task, ok := strings.Cut(text, "\nTask:"); ok {
 			text = task
@@ -180,7 +180,7 @@ func promptText(raw json.RawMessage) string {
 	return oneLine(text)
 }
 
-// oneLine は、空でない最初の行を返す。
+// oneLine returns the first non-blank line.
 func oneLine(s string) string {
 	for _, line := range strings.Split(s, "\n") {
 		if line = strings.TrimSpace(line); line != "" {

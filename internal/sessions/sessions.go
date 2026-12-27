@@ -1,8 +1,8 @@
-// Package sessions は、手元の Claude Code が ~/.claude に残したファイルから、
-// セッションの一覧を組み立てる。
+// Package sessions builds a list of sessions from the files that the local
+// Claude Code leaves in ~/.claude.
 //
-//   - ~/.claude/sessions/<pid>.json: 動いているプロセスごとのファイル。状態（busy / idle）と題名がある。
-//   - ~/.claude/projects/<作業フォルダを - でつないだ名前>/<sessionId>.jsonl: 会話の書き起こし。
+//   - ~/.claude/sessions/<pid>.json: one file per running process, with its status (busy / idle) and title.
+//   - ~/.claude/projects/<encoded working directory>/<sessionId>.jsonl: the conversation transcript.
 package sessions
 
 import (
@@ -17,10 +17,10 @@ import (
 type Status string
 
 const (
-	StatusBusy    Status = "busy"    // プロセスが生きていて、作業中
-	StatusIdle    Status = "idle"    // プロセスが生きていて、入力を待っている
-	StatusRunning Status = "running" // プロセスは生きているが、状態が書かれていない
-	StatusEnded   Status = "ended"   // プロセスが終わっている
+	StatusBusy    Status = "busy"    // the process is alive and working
+	StatusIdle    Status = "idle"    // the process is alive and waiting for input
+	StatusRunning Status = "running" // the process is alive but no known status is recorded
+	StatusEnded   Status = "ended"   // the process has exited
 )
 
 type Session struct {
@@ -39,7 +39,7 @@ type Session struct {
 	Transcript  string     `json:"transcript,omitempty"`
 }
 
-// Label は一覧に出す名前。題名がなければ最初の依頼を使う。
+// Label returns the name to show in the list: the title, or the first prompt if there is no title.
 func (s Session) Label() string {
 	if s.Title != "" {
 		return s.Title
@@ -48,15 +48,15 @@ func (s Session) Label() string {
 }
 
 type Options struct {
-	// ClaudeDir は ~/.claude の場所。
+	// ClaudeDir is the location of ~/.claude.
 	ClaudeDir string
-	// IncludeEnded が true なら、プロセスが終わったセッションも書き起こしから拾う。
+	// IncludeEnded also picks up sessions whose process has exited, from their transcripts.
 	IncludeEnded bool
-	// Since が 0 でなければ、それより前に最後に動いた、終わったセッションを除く。
+	// Since, if non-zero, excludes ended sessions that were last active before it.
 	Since time.Time
 }
 
-// DefaultClaudeDir は CLAUDE_CONFIG_DIR があればそれを、なければ ~/.claude を返す。
+// DefaultClaudeDir returns CLAUDE_CONFIG_DIR if set, or ~/.claude otherwise.
 func DefaultClaudeDir() string {
 	if d := os.Getenv("CLAUDE_CONFIG_DIR"); d != "" {
 		return d
@@ -74,7 +74,7 @@ func Load(opts Options) ([]Session, error) {
 		return nil, err
 	}
 
-	// 生きているプロセスを優先する。同じセッションのファイルが 2 つあれば、生きているほうを使う。
+	// Prefer live processes: if two files describe the same session, use the one that is alive.
 	liveByID := map[string]liveFile{}
 	for _, lf := range live {
 		if prev, ok := liveByID[lf.SessionID]; ok && prev.alive && !lf.alive {
@@ -135,8 +135,8 @@ func Load(opts Options) ([]Session, error) {
 	return result, nil
 }
 
-// readTranscripts は書き起こしを並行して読む。キーはセッション ID。
-// 終わったセッションで、ファイルの更新が since より古いものは読まずに飛ばす。
+// readTranscripts reads transcripts concurrently and returns them keyed by session ID.
+// Transcripts of ended sessions whose file was last modified before since are skipped without being read.
 func readTranscripts(paths []string, since time.Time, live map[string]liveFile) map[string]transcriptInfo {
 	var (
 		mu  sync.Mutex
@@ -162,7 +162,7 @@ func readTranscripts(paths []string, since time.Time, live map[string]liveFile) 
 			}
 			mu.Lock()
 			defer mu.Unlock()
-			// 同じ ID の書き起こしが 2 か所にあれば、新しいほうを使う。
+			// If the same ID has transcripts in two places, use the newer one.
 			if prev, ok := out[id]; ok && prev.ModTime.After(info.ModTime) {
 				return
 			}
@@ -226,7 +226,7 @@ func mergeTranscript(s *Session, t transcriptInfo) {
 
 const worktreeMarker = "/.claude/worktrees/"
 
-// splitWorktree は、Claude Code が作った worktree の作業フォルダを、元のリポジトリと worktree の名前に分ける。
+// splitWorktree splits the path of a worktree created by Claude Code into the original repository and the worktree name.
 func splitWorktree(cwd string) (project, worktree string) {
 	i := strings.Index(cwd, worktreeMarker)
 	if i < 0 {
@@ -253,8 +253,8 @@ func (p Project) Count(st Status) int {
 	return n
 }
 
-// GroupByProject はセッションをプロジェクトごとにまとめる。
-// プロジェクトは最後に動いた順、プロジェクトの中は動いているものを先にして、最後に動いた順に並べる。
+// GroupByProject groups sessions by project.
+// Projects are sorted by most recent activity; within a project, live sessions come first, then by most recent activity.
 func GroupByProject(list []Session) []Project {
 	byPath := map[string]*Project{}
 	var order []string

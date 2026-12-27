@@ -12,13 +12,13 @@ import (
 	"time"
 )
 
-// liveFile は ~/.claude/sessions/<pid>.json の中身。
-// Claude Code は動いているプロセスごとにこのファイルを書き、状態が変わるたびに書き直す。
+// liveFile is the content of ~/.claude/sessions/<pid>.json.
+// Claude Code writes one for each running process and rewrites it whenever the status changes.
 type liveFile struct {
 	PID             int    `json:"pid"`
 	SessionID       string `json:"sessionId"`
 	CWD             string `json:"cwd"`
-	StartedAt       int64  `json:"startedAt"` // ミリ秒
+	StartedAt       int64  `json:"startedAt"` // milliseconds
 	Kind            string `json:"kind"`
 	Entrypoint      string `json:"entrypoint"`
 	Name            string `json:"name"`
@@ -29,7 +29,7 @@ type liveFile struct {
 	alive bool
 }
 
-// readLiveFiles は sessions ディレクトリの <pid>.json を読み、プロセスが生きているかを調べる。
+// readLiveFiles reads the <pid>.json files in the sessions directory and checks whether each process is alive.
 func readLiveFiles(dir string) ([]liveFile, error) {
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
@@ -67,7 +67,7 @@ func readLiveFiles(dir string) ([]liveFile, error) {
 	for i := range files {
 		f := &files[i]
 		if psErr != nil {
-			// ps が使えないときは、シグナル 0 で生きているかだけを見る。
+			// If ps is unavailable, only check for existence with signal 0.
 			f.alive = pidExists(f.PID)
 			continue
 		}
@@ -77,8 +77,8 @@ func readLiveFiles(dir string) ([]liveFile, error) {
 	return files, nil
 }
 
-// sameStart は、プロセスの起動時刻とファイルに書かれた起動時刻が近いかを見る。
-// PID が別のプロセスに使い回されたときに、生きていると取り違えないため。
+// sameStart reports whether the process start time is close to the one recorded in the file.
+// This avoids treating a session as alive when its PID has been reused by another process.
 func sameStart(procStart time.Time, startedAtMs int64) bool {
 	if startedAtMs == 0 {
 		return true
@@ -95,8 +95,8 @@ func pidExists(pid int) bool {
 	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
-// processStartTimes は ps で、生きているプロセスの起動時刻を引く。
-// 見つからない PID は結果に入らない。
+// processStartTimes looks up the start times of live processes with ps.
+// PIDs that are not found are left out of the result.
 func processStartTimes(pids []int) (map[int]time.Time, error) {
 	result := map[int]time.Time{}
 	if len(pids) == 0 {
@@ -110,7 +110,7 @@ func processStartTimes(pids []int) (map[int]time.Time, error) {
 	cmd.Env = append(os.Environ(), "LC_ALL=C", "LANG=C")
 	out, err := cmd.Output()
 	if err != nil {
-		// 見つからない PID があると ps は 1 で終わる。出力があればそれを使う。
+		// ps exits with 1 if some PIDs are not found. Use whatever output there is.
 		var exitErr *exec.ExitError
 		if !errors.As(err, &exitErr) {
 			return nil, err

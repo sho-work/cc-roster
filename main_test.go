@@ -24,7 +24,7 @@ func TestParseSince(t *testing.T) {
 	}
 	for _, bad := range []string{"", "x", "-1d", "d"} {
 		if _, err := parseSince(bad, now); err == nil {
-			t.Errorf("parseSince(%q) はエラーのはず", bad)
+			t.Errorf("parseSince(%q) should fail", bad)
 		}
 	}
 }
@@ -34,8 +34,8 @@ func TestRunEmpty(t *testing.T) {
 	if err := run([]string{"list", "--claude-dir", t.TempDir(), "--no-color"}, &out, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "動いているセッションはありません") {
-		t.Errorf("出力が違う: %q", out.String())
+	if !strings.Contains(out.String(), "No running sessions") {
+		t.Errorf("unexpected output: %q", out.String())
 	}
 
 	out.Reset()
@@ -43,6 +43,6 @@ func TestRunEmpty(t *testing.T) {
 		t.Fatal(err)
 	}
 	if strings.TrimSpace(out.String()) != "[]" {
-		t.Errorf("JSON が違う: %q", out.String())
+		t.Errorf("unexpected JSON: %q", out.String())
 	}
 }
